@@ -1,0 +1,52 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Source
+        type: choice
+        options: [overture, whosonfirst]
+      release:
+        description: Overture release; empty for the newest
+        required: false
+
+permissions:
+  contents: write
+
+concurrency: build-${{ inputs.source }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      SOURCE: ${{ inputs.source }}
+      RELEASE: ${{ inputs.release }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: Fetch
+        run: |
+          if [ "$SOURCE" = overture ]; then
+            python overture.py source $RELEASE | tee release
+          else
+            date -u +%F > release
+            python whosonfirst.py source
+          fi
+      - name: Build
+        run: python build.py source places.bin.gz "$SOURCE" "$(tail -1 release)"
+      - name: Publish
+        run: |
+          tag="$SOURCE-$(tail -1 release)"
+          sha256sum places.bin.gz | tee places.bin.gz.sha256
+          { cat source/CREDITS.md; echo; echo "\`places.bin.gz\`: $(stat -c %s places.bin.gz) bytes, SHA-256 \`$(cut -c1-64 places.bin.gz.sha256)\`"; } > notes.md
+          gh release create "$tag" places.bin.gz places.bin.gz.sha256 source/CREDITS.md --title "$tag" --notes-file notes.md --latest=false

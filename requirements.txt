@@ -1,0 +1,4 @@
+duckdb==2.0.1
+numpy==2.5.3
+pyarrow==27.0.0
+shapely==2.2.0
