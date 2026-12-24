@@ -42,6 +42,13 @@ jobs:
             date -u +%F > release
             python whosonfirst.py source
           fi
+      - name: Number a rebuild
+        run: |
+          name="$(tail -1 release)"; n=0
+          while gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$SOURCE-$name" > /dev/null 2>&1; do
+            n=$((n + 1)); name="$(tail -1 release).$n"
+          done
+          echo "$name" >> release
       - name: Build
         run: python build.py source places.bin.gz "$SOURCE" "$(tail -1 release)"
       - name: Publish
