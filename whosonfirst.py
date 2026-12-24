@@ -9,7 +9,7 @@ Writes division/<code>.parquet and division_area/<code>.parquet in the shape of 
 already written is skipped, so a run that broke off can be started again.
 
 A border is left out when Who's On First gives no licence for its source, or one that restricts use, forbids commercial
-use or changes, or asks for the same licence. CREDITS.md in the folder lists the sources of the others.
+use or changes, or asks for the same licence. A region left out this way gets the borders of its counties. CREDITS.md in the folder lists the sources of the others.
 """
 import glob
 import json
@@ -86,6 +86,8 @@ def is_current(p):
 def read(stream, code, fit):
     """The divisions and areas of one country's archive."""
     divisions, areas = [], []
+    unfit = set()  # regions whose own border may not be used
+    lower = {}     # region made a county -> the macroregion above it
     archive = tarfile.open(fileobj=stream, mode="r|gz")
     for member in archive:
         archive.members = []  # it would keep every file's header otherwise
@@ -112,7 +114,8 @@ def read(stream, code, fit):
         if code in LARGE_REGIONS and subtype == "macroregion":
             subtype = "region"
         elif code in LARGE_REGIONS and subtype == "region" and int(line.get("macroregion_id") or -1) > 0:
-            subtype = "county"  # Brussels lies in no macroregion
+            subtype = "county"
+            lower[id] = id_of(int(line["macroregion_id"]))
         numbers = [int(line.get(k + "_id") or -1) for k in ABOVE]  # some are written as text
         above = [{"division_id": id_of(n)} for n in numbers if n > 0 and n != p["wof:id"]]
         english = (p.get("name:eng_x_preferred") or [None])[0]
@@ -126,6 +129,21 @@ def read(stream, code, fit):
             g = shapely.make_valid(shapely.from_geojson(json.dumps(feature["geometry"])))
             west, south, east, north = g.bounds
             areas.append({"division_id": id, "class": "land", "source": source, "geometry": shapely.to_wkb(g),
+                          "bbox": {"xmin": west, "xmax": east, "ymin": south, "ymax": north}})
+        elif subtype == "region" and feature["geometry"]["type"] in ("Polygon", "MultiPolygon"):
+            unfit.add(id)
+    regions = {d["id"] for d in divisions if d["subtype"] == "region"}
+    for d in divisions:
+        if d["id"] in lower and lower[d["id"]] not in regions:
+            d["subtype"] = "region"  # Brussels, whose macroregion is not there
+    shapes = {a["division_id"]: a for a in areas}
+    for region in sorted(unfit):
+        inside = [shapes[d["id"]] for d in divisions if d["subtype"] == "county" and d["id"] in shapes
+                  and any(up["division_id"] == region for up in d["hierarchies"][0])]
+        if inside:
+            g = shapely.union_all([shapely.from_wkb(a["geometry"]) for a in inside])
+            west, south, east, north = g.bounds
+            areas.append({"division_id": region, "class": "land", "source": inside[0]["source"], "geometry": shapely.to_wkb(g),
                           "bbox": {"xmin": west, "xmax": east, "ymin": south, "ymax": north}})
     return divisions, areas
 
